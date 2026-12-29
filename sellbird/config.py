@@ -958,6 +958,10 @@ class EnvConfig(BaseModel):
     # Slack delivery (channels.email.provider: slack): the channel's
     # incoming-webhook address. A secret: never logged.
     slack_webhook_url: str = ""
+    # Our own mailbox check (sellbird probe-server on a host with port 25
+    # open): its address and token. The token is a secret: never logged.
+    probe_url: str = ""
+    probe_token: str = ""
 
 
 def _format_validation_error(e: ValidationError) -> str:
@@ -1102,6 +1106,8 @@ def load_env() -> EnvConfig:
         m365_tenant_id=os.getenv("M365_TENANT_ID", "").strip(),
         precleared_api_key=os.getenv("PRECLEARED_API_KEY", "").strip(),
         slack_webhook_url=os.getenv("SLACK_WEBHOOK_URL", "").strip(),
+        probe_url=os.getenv("SELLBIRD_PROBE_URL", "").strip(),
+        probe_token=os.getenv("SELLBIRD_PROBE_TOKEN", "").strip(),
     )
     return env
 

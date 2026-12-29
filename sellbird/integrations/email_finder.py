@@ -603,44 +603,85 @@ async def verify_hunter(email: str, api_key: str) -> Optional[dict]:
     return {"status": status, "catch_all": bool(data.get("accept_all"))}
 
 
+def probe_url_problem(url: str) -> str:
+    """Why this probe address can't be used, or "" when it can. Plain http
+    only to this machine or a Tailscale address (encrypted by Tailscale)."""
+    import ipaddress
+    from urllib.parse import urlparse
+
+    url = (url or "").strip()
+    if not url:
+        return "SELLBIRD_PROBE_URL is not set"
+    parts = urlparse(url)
+    if parts.scheme == "https" and parts.hostname:
+        return ""
+    if parts.scheme == "http" and parts.hostname:
+        if parts.hostname == "localhost":
+            return ""
+        try:
+            ip = ipaddress.ip_address(parts.hostname)
+        except ValueError:
+            return "SELLBIRD_PROBE_URL must be https, or http to localhost or a Tailscale IP"
+        if ip.is_loopback or (ip.version == 4 and ip in ipaddress.ip_network("100.64.0.0/10")):
+            return ""
+    return "SELLBIRD_PROBE_URL must be https, or http to localhost or a Tailscale IP"
+
+
+async def verify_self_probe(email: str, url: str, token: str) -> Optional[dict]:
+    """Our own mailbox check, through ``sellbird probe-server``.
+
+    Returns {'status': ..., 'catch_all': bool} like the paid verifiers, or
+    None when the probe can't be reached or can't tell (a blocked or
+    greylisted connection), so the next verifier gets its turn.
+    """
+    if probe_url_problem(url) or not token:
+        return None
+    try:
+        async with httpx.AsyncClient(timeout=60) as client:
+            r = await client.post(url.rstrip("/") + "/v1/verify", json={"email": email},
+                                  headers={"Authorization": f"Bearer {token}"})
+    except httpx.HTTPError as e:
+        logger.warning(f"Self probe unreachable: {type(e).__name__}")
+        return None
+    if r.status_code != 200:
+        logger.warning(f"Self probe answered {r.status_code}")
+        return None
+    try:
+        data = r.json()
+    except ValueError:
+        logger.warning("Self probe answered with something that isn't JSON")
+        return None
+    status = {"deliverable": "valid", "undeliverable": "invalid",
+              "catch_all": "catch_all"}.get(str(data.get("status") or ""))
+    if status is None:
+        return None   # unknown: let the next verifier try
+    return {"status": status, "catch_all": status == "catch_all"}
+
+
 async def verify_email_smtp(email: str) -> Optional[bool]:
-    """SMTP RCPT check — only trustworthy for small, self-hosted mail servers.
+    """SMTP RCPT check from this machine (sellbird.integrations.smtp_probe).
 
     Returns True (accepted), False (rejected), or None (couldn't tell).
-    Port 25 is blocked on most cloud hosts, so this frequently returns None.
+    Port 25 is blocked on most laptops and cloud hosts, so this frequently
+    returns None; run ``sellbird probe-server`` where it is open instead.
+    A catch-all domain answers True here; detect_catch_all tells them apart.
     """
-    if "@" not in email:
+    from sellbird.integrations import smtp_probe
+
+    if "@" not in (email or ""):
         return False
-    domain = email.rsplit("@", 1)[1]
-    mx_host = await get_mx_host(domain)
-    if not mx_host:
-        return None
-    smtp = aiosmtplib.SMTP(hostname=mx_host, port=25, timeout=10)
-    try:
-        await smtp.connect()
-        await smtp.ehlo()
-        await smtp.mail("verify@example.com")
-        code, _ = await smtp.rcpt(email)
-        if code == 250:
-            return True
-        if code in (550, 551, 553):
-            return False
-        return None
-    except Exception as e:
-        logger.debug(f"SMTP verification failed for {email}: {e}")
-        return None
-    finally:
-        try:
-            await smtp.quit()
-        except Exception:
-            pass
+    result = await smtp_probe.probe(email)
+    if result.status in (smtp_probe.DELIVERABLE, smtp_probe.CATCH_ALL):
+        return True
+    if result.status == smtp_probe.UNDELIVERABLE:
+        return False
+    return None
 
 
 async def detect_catch_all(domain: str) -> Optional[bool]:
     """Probe a definitely-fake address; if accepted, the domain is catch-all.
 
-    Only works where SMTP probing works at all (small hosts). Returns None
-    when we can't tell.
+    Only works where SMTP probing works at all. Returns None when we can't tell.
     """
     fake = f"zz-no-such-user-{random.randint(10000, 99999)}@{_clean_domain(domain)}"
     result = await verify_email_smtp(fake)
@@ -676,6 +717,19 @@ async def _verify_candidate(email: str, mx_type: str, env) -> tuple[Optional[str
     hunter_key = _hunter_api_key()
 
     catch_all_seen = False
+
+    # Our own probe first: it is free, and it tells a real mailbox from a
+    # catch-all in one conversation. "Can't tell" falls through to the rest.
+    probe_url = getattr(env, "probe_url", "") if env else ""
+    probe_token = getattr(env, "probe_token", "") if env else ""
+    if probe_url and probe_token:
+        verdict = await verify_self_probe(email, probe_url, probe_token)
+        if verdict:
+            if verdict.get("catch_all"):
+                catch_all_seen = True
+            status = _status_from_verdict(verdict)
+            if status is not None:
+                return status, catch_all_seen
 
     # Big providers: ZeroBounce first (its engine cracks their catch-alls),
     # then Reoon, then Hunter. SMTP is useless/misleading here.

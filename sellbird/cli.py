@@ -1344,6 +1344,17 @@ def cmd_recommended(args):
     print()
 
 
+def cmd_probe_server(args):
+    """Run our own mailbox check as a private service (sellbird.probe_server)."""
+    from sellbird import probe_server
+
+    try:
+        probe_server.serve(args.host, args.port, args.helo, args.daily_cap)
+    except probe_server.ServerRefused as e:
+        print(f"\n  {e}\n")
+        sys.exit(2)
+
+
 def cmd_products(args):
     """Several products from one install (sellbird.products)."""
     import asyncio
@@ -1657,6 +1668,14 @@ def main():
 
     sub = subparsers.add_parser("recommended", help="The service Sellbird recommends for each job, with its link")
     sub.set_defaults(func=cmd_recommended)
+
+    sub = subparsers.add_parser(
+        "probe-server", help="Run our own address check as a private service (needs port 25 open)")
+    sub.add_argument("--host", default="127.0.0.1", help="Loopback or this machine's Tailscale IP")
+    sub.add_argument("--port", type=int, default=8725)
+    sub.add_argument("--helo", default="localhost", help="Name to greet mail servers with")
+    sub.add_argument("--daily-cap", type=int, default=1500, help="Most checks per day")
+    sub.set_defaults(func=cmd_probe_server)
 
     sub = subparsers.add_parser(
         "products", help="Several products from one install: add, list, exec, start, slack-test")

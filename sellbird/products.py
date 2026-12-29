@@ -38,6 +38,8 @@ REGISTRY_ENV = "SELLBIRD_PRODUCTS"
 REGISTRY_NAME = "products.yaml"
 HOMES_DIR = "products"
 SLACK_ENV_FILE = "slack.env"
+# Settings every product gets (the address checker, shared keys).
+SHARED_ENV_FILE = "shared.env"
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 GROUP_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,29}$")
 FIRST_PORT = 5561
@@ -75,6 +77,10 @@ class Registry:
     @property
     def slack_env_path(self) -> Path:
         return self.dir / HOMES_DIR / SLACK_ENV_FILE
+
+    @property
+    def shared_env_path(self) -> Path:
+        return self.dir / HOMES_DIR / SHARED_ENV_FILE
 
     def get(self, slug: str) -> Product:
         for product in self.products:
@@ -238,6 +244,12 @@ def child_env(registry: Registry, product: Product,
         if key == "SLACK_WEBHOOK_URL" or key.startswith("SLACK_WEBHOOK_"):
             env.pop(key)
     env["SELLBIRD_HOME"] = str(product.home_path(registry.dir))
+    # Shared settings (the address checker, a verifier key) reach every
+    # product; a Slack webhook is never taken from here.
+    if registry.shared_env_path.exists():
+        for key, value in dotenv_values(registry.shared_env_path).items():
+            if value and not key.startswith("SLACK_WEBHOOK"):
+                env[key] = value
     if product.group:
         var = registry.groups.get(product.group, group_env_var(product.group))
         secrets = dotenv_values(registry.slack_env_path) if registry.slack_env_path.exists() else {}

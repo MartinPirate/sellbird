@@ -911,6 +911,7 @@ async def test_overpass_throttling_is_an_error_not_an_empty_market(monkeypatch):
     """A silent [] on a 504 is indistinguishable from 'no businesses here',
     which is how a throttled run gets mistaken for a clean one."""
     monkeypatch.setattr(D.OpenStreetMap, "BACKOFF", 0.0)
+    monkeypatch.setattr(D.OpenStreetMap, "ROUND_PAUSE", 0.0)
     seen = []
 
     def handler(request):
@@ -922,7 +923,9 @@ async def test_overpass_throttling_is_an_error_not_an_empty_market(monkeypatch):
         async with _client(handler) as client:
             await provider.fetch(client, {}, D.DiscoveryQuery(
                 term="roofer", coordinate="39.7,-104.9,40"))
-    assert seen == list(D.OpenStreetMap.ENDPOINTS), "every mirror should be tried"
+    # Every mirror, in every round: the mirrors fail on and off, so they all
+    # get a second pass before the run calls it.
+    assert seen == list(D.OpenStreetMap.ENDPOINTS) * D.OpenStreetMap.ROUNDS
 
 
 @pytest.mark.asyncio
@@ -996,7 +999,8 @@ async def test_every_mirror_failing_is_an_error_that_names_the_cause(monkeypatch
     """Throttling is not the only way the free mirrors go away, and the error
     a user reads has to be true of what actually happened."""
     monkeypatch.setattr(D.OpenStreetMap, "BACKOFF", 0.0)
-    statuses = iter((502, 503, 500))
+    monkeypatch.setattr(D.OpenStreetMap, "ROUND_PAUSE", 0.0)
+    statuses = iter((502, 503, 500, 502, 503, 500))
     seen = []
 
     def handler(request):
@@ -1008,7 +1012,8 @@ async def test_every_mirror_failing_is_an_error_that_names_the_cause(monkeypatch
         async with _client(handler) as client:
             await provider.fetch(client, {}, D.DiscoveryQuery(
                 term="roofer", coordinate="39.7,-104.9,40"))
-    assert seen == list(D.OpenStreetMap.ENDPOINTS), "every mirror should be tried"
+    assert seen == list(D.OpenStreetMap.ENDPOINTS) * D.OpenStreetMap.ROUNDS, \
+        "every mirror should be tried, in every round"
 
 
 @pytest.mark.asyncio
@@ -1094,6 +1099,7 @@ async def test_mirrors_that_all_hang_raise_instead_of_an_empty_market(monkeypatc
     """Same rule as a throttle: silence from every mirror must not read as a
     market with no businesses in it."""
     monkeypatch.setattr(D.OpenStreetMap, "BACKOFF", 0.0)
+    monkeypatch.setattr(D.OpenStreetMap, "ROUND_PAUSE", 0.0)
     seen = []
 
     def handler(request):
@@ -1105,7 +1111,8 @@ async def test_mirrors_that_all_hang_raise_instead_of_an_empty_market(monkeypatc
         async with _client(handler) as client:
             await provider.fetch(client, {}, D.DiscoveryQuery(
                 term="roofer", coordinate="39.7,-104.9,40"))
-    assert seen == list(D.OpenStreetMap.ENDPOINTS), "every mirror should be tried"
+    assert seen == list(D.OpenStreetMap.ENDPOINTS) * D.OpenStreetMap.ROUNDS, \
+        "every mirror should be tried, in every round"
 
 
 @pytest.mark.asyncio
@@ -1210,7 +1217,13 @@ async def test_osm_maps_the_trades_it_does_know():
     assert provider._tags("Residential roofing") == ["craft=roofer", "shop=roofing"]
     assert provider._tags("Emergency plumber") == ["craft=plumber"]
     assert provider._tags("cosmetic dentist") == ["amenity=dentist"]
-    assert provider._tags("B2B SaaS") == []
+    # IT businesses are mapped as office=it, so SaaS and software terms land
+    # there; a trade with no tag still maps to nothing, never to any company.
+    assert provider._tags("B2B SaaS") == ["office=it"]
+    assert provider._tags("Widget wholesalers in bulk") == []
+    # "clinica" sits inside "clinical": the psychology entry must win.
+    assert provider._tags("Clinical psychology practices")[0] == "healthcare=psychotherapist"
+    assert provider._tags("Recruitment agencies") == ["office=employment_agency"]
 
 
 @pytest.mark.asyncio

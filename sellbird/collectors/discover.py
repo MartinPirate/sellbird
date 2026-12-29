@@ -1073,6 +1073,8 @@ class OpenStreetMap(DiscoveryProvider):
     # Overpass etiquette for a shipped tool: modest volume, no parallelism.
     MIN_INTERVAL = 2.0
     BACKOFF = 5.0
+    ROUNDS = 2
+    ROUND_PAUSE = 30.0
     # A free instance queues before it computes: node(1) — the smallest query
     # Overpass accepts — measured 38s of pure waiting on a busy afternoon. The
     # module-wide 45s read budget leaves nothing for a real query over a 40km
@@ -1086,10 +1088,40 @@ class OpenStreetMap(DiscoveryProvider):
     # throttling, a gateway that lost its backend, an overloaded instance, a
     # timed-out one. Every one of them is another mirror's problem to solve, so
     # walk on. A 400 (bad query) or 404 is ours and fails here and now.
-    RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
+    # A 403 or 406 is a mirror refusing this client outright (overpass-api.de
+    # answers every request with a bare nginx 406 once it has blocked an
+    # address), which says nothing about the query, so it walks on too.
+    RETRY_STATUSES = frozenset({403, 406, 429, 500, 502, 503, 504})
 
     # A friendly term maps to the OSM tags that actually carry those businesses.
+    # The first needle found in the term wins, so the specific entries come
+    # first: "clinica" (below) is inside "clinical psychology".
+    # Psychology practices are tagged several ways; 'healthcare' with the
+    # values below carries nearly all of them (taginfo, 2026).
+    PSYCHOLOGY_TAGS = [f"{key}={value}" for key, value in (
+        ("healthcare", "psychotherapist"), ("healthcare", "counselling"),
+        ("office", "therapist"), ("healthcare", "psychologist"),
+        ("office", "psychologist"))]
     TAG_MAP = {
+        "psycholog": PSYCHOLOGY_TAGS,
+        "psiholog": PSYCHOLOGY_TAGS,
+        "psychotherap": PSYCHOLOGY_TAGS[:3],
+        "counsel": PSYCHOLOGY_TAGS[:2],
+        "recruit": ['office=employment_agency'],
+        "staffing": ['office=employment_agency'],
+        "headhunt": ['office=employment_agency'],
+        "executive search": ['office=employment_agency'],
+        "employment agenc": ['office=employment_agency'],
+        "software": ['office=it'],
+        "it services": ['office=it'],
+        "saas": ['office=it'],
+        "app development": ['office=it'],
+        "marketing agenc": ['office=advertising_agency'],
+        "advertising": ['office=advertising_agency'],
+        "pizzer": ['amenity=restaurant', 'amenity=fast_food'],
+        "bistro": ['amenity=restaurant'],
+        "pubs": ['amenity=pub', 'amenity=bar'],
+        "bars": ['amenity=bar', 'amenity=pub'],
         "roof": ['craft=roofer', 'shop=roofing'],
         "plumb": ['craft=plumber'],
         "hvac": ['craft=hvac'],
@@ -1143,8 +1175,41 @@ class OpenStreetMap(DiscoveryProvider):
                 return tags
         return []
 
+    @staticmethod
+    def country_name(location: str) -> str:
+        """The location, when it names a whole country ("Romania"), else "".
+
+        A place with a comma is a town ("Cluj-Napoca, Cluj County, Romania")
+        and is searched as a circle round its centre. A whole country can't
+        be: a 40 km circle round the middle of Romania is mostly fields.
+        """
+        location = (location or "").strip()
+        if not location or "," in location:
+            return ""
+        return re.sub(r'["\\]', "", location)
+
+    def build_query(self, query: DiscoveryQuery, tags: list[str]) -> str:
+        """The Overpass QL for one search: round a point, or inside a country."""
+        country = self.country_name(query.location)
+        if country:
+            scope = "(area.country)"
+            head = (f'area["boundary"="administrative"]["admin_level"="2"]'
+                    f'["name:en"="{country}"]->.country;.country out ids;')
+        else:
+            lat, lng, radius_km = (query.coordinate.split(",") + ["", "", ""])[:3]
+            radius_m = int(float(radius_km or 25) * 1000)
+            scope = f"(around:{radius_m},{lat},{lng})"
+            head = ""
+        clauses = "".join(
+            f'node[{tag.split("=")[0]}={tag.split("=")[1]}]{scope};'
+            f'way[{tag.split("=")[0]}={tag.split("=")[1]}]{scope};'
+            for tag in tags
+        )
+        return (f"[out:json][timeout:{self.SERVER_TIMEOUT}];{head}({clauses});"
+                f"out center {query.limit};")
+
     async def fetch(self, client, env, query):
-        if not query.coordinate:
+        if not query.coordinate and not self.country_name(query.location):
             logger.warning("osm: no coordinate for %r — Overpass needs a "
                            "lat,lng,radius to search", query.keyword())
             return []
@@ -1154,15 +1219,7 @@ class OpenStreetMap(DiscoveryProvider):
                 f"OpenStreetMap has no category for {query.term!r}. It can only "
                 f"search mapped trades ({', '.join(sorted(self.TAG_MAP))}). Use a "
                 f"listings or SERP provider for this one.")
-        lat, lng, radius_km = (query.coordinate.split(",") + ["", "", ""])[:3]
-        radius_m = int(float(radius_km or 25) * 1000)
-        clauses = "".join(
-            f'node[{tag.split("=")[0]}={tag.split("=")[1]}](around:{radius_m},{lat},{lng});'
-            f'way[{tag.split("=")[0]}={tag.split("=")[1]}](around:{radius_m},{lat},{lng});'
-            for tag in tags
-        )
-        body = (f"[out:json][timeout:{self.SERVER_TIMEOUT}];({clauses});"
-                f"out center {query.limit};")
+        body = self.build_query(query, tags)
 
         # Overpass is a free volunteer service and throttles, 502s and times
         # out readily under load. Walk the mirrors, then RAISE: returning []
@@ -1171,21 +1228,32 @@ class OpenStreetMap(DiscoveryProvider):
         headers = {"User-Agent": "Sellbird/0.1 (open-source sales agent; "
                                  "github.com/ethanplusai/sellbird)"}
         r = None
-        for i, endpoint in enumerate(self.ENDPOINTS):
-            if i:
-                await asyncio.sleep(self.BACKOFF)
-            try:
-                r = await client.post(endpoint, content=body.encode(),
-                                      headers=headers,
-                                      timeout=self.HTTP_TIMEOUT)
-            except httpx.HTTPError as e:
-                logger.warning("osm: %s unreachable (%s)", endpoint, e)
-                continue
-            if r.status_code not in self.RETRY_STATUSES:
+        answered = False
+        # The mirrors fail on and off for seconds at a time, so one more pass
+        # after a pause turns many "every mirror is down" runs into answers.
+        for round_no in range(self.ROUNDS):
+            if round_no:
+                logger.warning("osm: every mirror failed — trying them all again "
+                               "in %ss", self.ROUND_PAUSE)
+                await asyncio.sleep(self.ROUND_PAUSE)
+            for i, endpoint in enumerate(self.ENDPOINTS):
+                if i:
+                    await asyncio.sleep(self.BACKOFF)
+                try:
+                    r = await client.post(endpoint, content=body.encode(),
+                                          headers=headers,
+                                          timeout=self.HTTP_TIMEOUT)
+                except httpx.HTTPError as e:
+                    logger.warning("osm: %s unreachable (%s)", endpoint, e)
+                    continue
+                if r.status_code not in self.RETRY_STATUSES:
+                    answered = True
+                    break
+                logger.warning("osm: %s is throttling or down (%s) — trying the "
+                               "next mirror", endpoint, r.status_code)
+            if answered:
                 break
-            logger.warning("osm: %s is throttling or down (%s) — trying the "
-                           "next mirror", endpoint, r.status_code)
-        else:
+        if not answered:
             raise RuntimeError(
                 "Every public Overpass mirror is unavailable or throttling "
                 "right now. This is free volunteer infrastructure — wait a few "
@@ -1211,8 +1279,16 @@ class OpenStreetMap(DiscoveryProvider):
         if problem:
             raise RuntimeError(f"Overpass refused the query: {str(problem)[:200]}")
 
+        elements = data.get("elements") or []
+        if self.country_name(query.location) and not any(
+                el.get("type") == "area" for el in elements):
+            raise RuntimeError(
+                f"OpenStreetMap has no country called {query.location!r}. Name "
+                f"a country (\"Romania\") or a town (\"Cluj-Napoca, Romania\").")
         out = []
-        for el in data.get("elements") or []:
+        for el in elements:
+            if el.get("type") == "area":
+                continue
             tags = el.get("tags") or {}
             name = tags.get("name") or ""
             if not name:
@@ -1228,10 +1304,166 @@ class OpenStreetMap(DiscoveryProvider):
                 address=" ".join(x for x in (tags.get("addr:housenumber"),
                                              tags.get("addr:street")) if x),
                 location=city or query.location,
-                category=tags.get("craft") or tags.get("shop") or tags.get("office") or "",
+                category=(tags.get("craft") or tags.get("shop") or tags.get("office")
+                          or tags.get("healthcare") or tags.get("amenity") or ""),
                 has_website=bool(site),
                 external_id=f"osm:{el.get('type')}/{el.get('id')}",
                 source_url=f"https://www.openstreetmap.org/{el.get('type')}/{el.get('id')}",
+                provider=self.key,
+            ))
+        return out
+
+
+class Wikidata(DiscoveryProvider):
+    """Companies from Wikidata: free, no key, and it publishes their websites.
+
+    Wikidata is the open database behind Wikipedia. Its public SPARQL service
+    takes automated queries from a client that names itself, so this works
+    where scraping a search engine is refused. It holds companies notable
+    enough to be recorded (software firms, agencies, manufacturers), with
+    their industry, country and official website, so it suits B2B markets.
+    It holds almost no one-person practices or local shops: OpenStreetMap is
+    the source for those.
+    """
+
+    key = "wikidata"
+    label = "Wikidata"
+    kind = "listings"
+    blurb = ("Free open database of companies with their industry, country and "
+             "website. No signup, no key. Best for software, agencies and "
+             "manufacturers.")
+    cost_note = "free"
+    free_tier = "unlimited, one query at a time"
+    signup_url = "https://www.wikidata.org"
+    env_keys = ()
+    caveat = ("Holds notable companies only: thousands of software firms, few "
+              "small practices or shops. Searches a whole country, even when "
+              "the place is a town.")
+
+    ENDPOINT = "https://query.wikidata.org/sparql"
+    USER_AGENT = GEOCODE_UA
+    HTTP_TIMEOUT = httpx.Timeout(connect=10.0, read=90.0, write=10.0, pool=10.0)
+    MIN_INTERVAL = 1.0
+    LABEL_LANGUAGES = "en,ro,de,fr,es,it,nl,pl,sv,da,nb,fi,pt,sw"
+
+    # needle -> (industries, a P452 value; company types, a P31 value).
+    # The first needle found in the term wins. Every id was looked up on
+    # Wikidata and is in use by companies that list a website.
+    INDUSTRY_MAP = {
+        "recruit": (("Q63348704", "Q17325653", "Q1227658"), ("Q261362", "Q63349565")),
+        "staffing": (("Q63348704", "Q17325653"), ("Q261362",)),
+        "headhunt": (("Q1227658",), ("Q63349565",)),
+        "executive search": (("Q1227658",), ("Q63349565",)),
+        "employment agenc": (("Q63348704", "Q17325653"), ("Q261362",)),
+        "medical device": (("Q1519843",), ()),
+        "healthcare technology": (("Q1519843",), ()),
+        "software": (("Q880371", "Q638608", "Q11661", "Q1540863"), ("Q1058914",)),
+        "saas": (("Q880371", "Q638608"), ("Q1058914",)),
+        "it services": (("Q11661", "Q1540863"), ("Q1058914",)),
+        "it outsourcing": (("Q11661", "Q1540863"), ("Q1058914",)),
+        "app development": (("Q880371", "Q638608"), ("Q1058914",)),
+        "quality assurance": (("Q836575", "Q880371"), ()),
+        "marketing agenc": (("Q112166060", "Q39809"), ("Q216931", "Q1369723")),
+        "advertising": (("Q112166060",), ("Q216931",)),
+        "milling": (("Q540912",), ()),
+        "feed manufactur": (("Q540912",), ()),
+        "food": (("Q540912",), ()),
+        "sugar": (("Q540912",), ()),
+    }
+    _QID = re.compile(r"^Q[0-9]+$")
+
+    def __init__(self):
+        self._countries: dict[str, str] = {}
+        self._last_call = 0.0
+
+    def industries(self, term: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        low = (term or "").lower()
+        for needle, ids in self.INDUSTRY_MAP.items():
+            if needle in low:
+                return ids
+        return (), ()
+
+    @staticmethod
+    def country_of(location: str) -> str:
+        """The country part of a place: "Thika, Kiambu County, Kenya" -> "Kenya"."""
+        part = (location or "").split(",")[-1].strip()
+        return re.sub(r'["\\]', "", part)
+
+    def build_query(self, industries, types, country_qid: str, limit: int) -> str:
+        for q in (*industries, *types, country_qid):
+            if not self._QID.match(q):
+                raise ValueError(f"not a Wikidata id: {q!r}")
+        branches = []
+        if industries:
+            values = " ".join(f"wd:{q}" for q in industries)
+            branches.append(f"{{ VALUES ?ind {{ {values} }} ?c wdt:P452 ?ind . }}")
+        if types:
+            values = " ".join(f"wd:{q}" for q in types)
+            branches.append(f"{{ VALUES ?type {{ {values} }} ?c wdt:P31 ?type . }}")
+        return (
+            "SELECT DISTINCT ?c ?cLabel ?site WHERE { "
+            + " UNION ".join(branches)
+            + f" ?c wdt:P17 wd:{country_qid} ; wdt:P856 ?site ."
+            " FILTER NOT EXISTS { ?c wdt:P576 ?ended . }"
+            f' SERVICE wikibase:label {{ bd:serviceParam wikibase:language "{self.LABEL_LANGUAGES}". }}'
+            f" }} LIMIT {int(limit)}"
+        )
+
+    async def _sparql(self, client: httpx.AsyncClient, query: str) -> list[dict]:
+        wait = self.MIN_INTERVAL - (time.monotonic() - self._last_call)
+        if wait > 0:
+            await asyncio.sleep(wait)
+        self._last_call = time.monotonic()
+        r = await client.get(self.ENDPOINT, params={"query": query, "format": "json"},
+                             headers={"User-Agent": self.USER_AGENT,
+                                      "Accept": "application/sparql-results+json"},
+                             timeout=self.HTTP_TIMEOUT)
+        if r.status_code == 429:
+            raise ProviderExhausted("Wikidata asked us to slow down (429). Re-run later.")
+        r.raise_for_status()
+        try:
+            return r.json()["results"]["bindings"]
+        except (ValueError, KeyError, TypeError) as e:
+            raise RuntimeError("Wikidata answered with something other than "
+                               "query results.") from e
+
+    async def country_id(self, client: httpx.AsyncClient, name: str) -> str:
+        key = name.lower()
+        if key not in self._countries:
+            rows = await self._sparql(client, (
+                "SELECT ?c WHERE { VALUES ?kind { wd:Q6256 wd:Q3624078 } "
+                f'?c wdt:P31 ?kind ; rdfs:label "{name}"@en . }} LIMIT 1'))
+            uri = (rows[0].get("c") or {}).get("value", "") if rows else ""
+            self._countries[key] = uri.rsplit("/", 1)[-1] if uri else ""
+        return self._countries[key]
+
+    async def fetch(self, client, env, query):
+        industries, types = self.industries(query.term)
+        if not industries and not types:
+            raise RuntimeError(
+                f"Wikidata has no industry mapped for {query.term!r}. It covers "
+                f"{', '.join(sorted(self.INDUSTRY_MAP))}.")
+        country = self.country_of(query.location)
+        qid = await self.country_id(client, country) if country else ""
+        if not qid:
+            raise RuntimeError(
+                f"Wikidata has no country called {country or query.location!r}. "
+                "Name a country (\"Romania\") or a town with its country.")
+        rows = await self._sparql(client, self.build_query(industries, types, qid, query.limit))
+        out, seen = [], set()
+        for row in rows:
+            site = (row.get("site") or {}).get("value", "")
+            item = (row.get("c") or {}).get("value", "").rsplit("/", 1)[-1]
+            name = (row.get("cLabel") or {}).get("value", "")
+            domain = normalize_domain(site)
+            if not domain or domain in seen or not name or name == item:
+                continue   # no usable website, a duplicate, or no name at all
+            seen.add(domain)
+            out.append(Business(
+                name=name, domain=domain, website=site, location=country,
+                category=query.term, has_website=True,
+                external_id=f"wikidata:{item}",
+                source_url=f"https://www.wikidata.org/wiki/{item}",
                 provider=self.key,
             ))
         return out
@@ -1489,6 +1721,7 @@ class ScavioSearch(ScavioProvider):
 PROVIDERS: dict[str, DiscoveryProvider] = {
     p.key: p for p in (
         OpenStreetMap(),
+        Wikidata(),
         TinyFish(),
         DataForSEOListings(),
         DataForSEOSerp(),

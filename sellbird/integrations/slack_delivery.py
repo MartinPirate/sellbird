@@ -115,6 +115,21 @@ def build_message(*, product: str, sender: str, to_email: str, subject: str,
     }
 
 
+def paste_text(*, product: str, to_email: str, subject: str, body: str,
+               step: int = 1, send_at: str = "") -> str:
+    """One draft as plain text to paste into a Slack message by hand: the
+    same parts as a posted one, in Slack's formatting."""
+    kind = "Follow-up" if step and step > 1 else "New outreach"
+    title = f"{kind}: {product}" if product else kind
+    lines = [f"*{title}*" + (f" (step {step})" if step else ""),
+             f"*To:* {to_email}", f"*Subject:* {subject}"]
+    if send_at:
+        lines.append(f"*Send on:* {send_at[:16].replace('T', ' ')}")
+    lines.append("")
+    lines += [f">{line}" if line else ">" for line in (body or "").split("\n")]
+    return "\n".join(lines)
+
+
 class SlackProvider(MailProvider):
     """Posts approved email to a Slack channel; sends no email."""
 

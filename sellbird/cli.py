@@ -557,6 +557,27 @@ def cmd_outbox(args):
             print(f"\n  {'Rejected.' if n else 'Nothing waiting to send with that id (already sending or sent?).'}\n")
             return
 
+        if getattr(args, "paste", False):
+            from sellbird.config import load_config
+            from sellbird.integrations.slack_delivery import paste_text
+            try:
+                product = (load_config().product.name or "").strip()
+            except Exception as e:
+                print(f"  (couldn't read the product name: {e})", file=sys.stderr)
+                product = ""
+            pending = await state.get_outbox(status="pending_review", limit=200)
+            if not pending:
+                print(f"\n  {product or 'This product'}: no drafts waiting for approval.\n")
+                return
+            print(f"\n  {product}: {len(pending)} draft(s) waiting. Paste each block below.\n")
+            for item in pending:
+                print("-" * 60)
+                print(paste_text(product=product, to_email=item["to_email"],
+                                 subject=item["subject"], body=item["body"],
+                                 step=item.get("step") or 1, send_at=item.get("send_at") or ""))
+            print("-" * 60 + "\n")
+            return
+
         paused = await state.get_setting("sending_paused")
         if paused:
             print(f"\n  ⚠ SENDING PAUSED: {paused}")
@@ -1491,6 +1512,7 @@ def main():
     sub.add_argument("--approve", metavar="ID", default="", help="Approve one item")
     sub.add_argument("--approve-all", action="store_true", help="Approve all pending")
     sub.add_argument("--reject", metavar="ID", default="", help="Reject one item")
+    sub.add_argument("--paste", action="store_true", help="Print every waiting draft in full, formatted to paste into Slack")
     sub.set_defaults(func=cmd_outbox)
 
     # sellbird sending pause|resume|status

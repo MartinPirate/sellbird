@@ -15,6 +15,7 @@ from sellbird.integrations.slack_delivery import (
     SECTION_LIMIT,
     SlackProvider,
     _chunks,
+    paste_text,
     build_message,
     webhook_problem,
 )
@@ -202,3 +203,12 @@ async def test_sender_marks_refused_slack_post_failed(state):
     failed = await state.get_outbox(status="failed")
     assert len(failed) == 1 and "403" in failed[0]["error"]
     assert await state.get_outbox(status="sent") == []
+
+
+def test_paste_text_keeps_the_whole_body():
+    body = "Hi Pat,\n\n" + "long line " * 80 + "\n\nAlex"
+    text = paste_text(product="Acme", to_email="pat@shop.example", subject="Hello",
+                      body=body, step=2, send_at="2027-01-05T09:30:00")
+    assert text.startswith("*Follow-up: Acme* (step 2)")
+    assert "*To:* pat@shop.example" in text and "*Send on:* 2027-01-05 09:30" in text
+    assert text.count("long line") == 80 and text.rstrip().endswith(">Alex")

@@ -1323,6 +1323,72 @@ def cmd_recommended(args):
     print()
 
 
+def cmd_products(args):
+    """Several products from one install (sellbird.products)."""
+    import asyncio
+    from sellbird import products as P
+
+    try:
+        registry = P.load_registry()
+        action = args.products_action
+        if action == "list":
+            if not registry.products:
+                print(f"\n  No products yet ({registry.path}).")
+                print("  Add one: sellbird products add SLUG --name NAME --website URL --group work\n")
+                return
+            print(f"\n  Products ({registry.path})\n")
+            for product in registry.products:
+                print(f"  {product.slug:<14} {product.name}")
+                print(f"  {'':<14} home      {product.home_path(registry.dir)}")
+                if product.website:
+                    print(f"  {'':<14} website   {product.website}")
+                print(f"  {'':<14} dashboard http://127.0.0.1:{product.port}")
+                print(f"  {'':<14} delivery  {P.webhook_status(registry, product)}\n")
+        elif action == "add":
+            product = P.add_product(registry, args.slug, args.name or args.slug,
+                                    website=args.website or "", group=args.group or "",
+                                    port=args.port or 0)
+            print(f"\n  Added {product.slug}: home {product.home_path(registry.dir)}, "
+                  f"dashboard port {product.port}.")
+            if product.group:
+                var = registry.groups[product.group]
+                print(f"  Delivers to Slack group '{product.group}': put its webhook in "
+                      f"{registry.slack_env_path} as {var}=https://hooks.slack.com/...")
+            if product.website:
+                print(f"  Next: sellbird products exec {product.slug} -- train {product.website}\n")
+        elif action == "exec":
+            # argparse hands words after "--" to the slugs list, so split
+            # on the first "--" in the real command line ourselves.
+            argv = sys.argv[1:]
+            if "--" not in argv:
+                raise P.ProductsError("Give the sellbird command to run after --, e.g. -- status")
+            rest = argv[argv.index("--") + 1:]
+            args.slugs = [s for s in args.slugs if s not in rest]
+            if not rest:
+                raise P.ProductsError("Give the sellbird command to run after --, e.g. -- status")
+            worst = 0
+            for product in registry.select(args.slugs, args.all):
+                print(f"\n=== {product.slug}: sellbird {' '.join(rest)}")
+                code = P.exec_in(registry, product, rest)
+                worst = worst or code
+            if worst:
+                sys.exit(worst)
+        elif action == "start":
+            sys.exit(P.start(registry, registry.select(args.slugs, args.all or not args.slugs),
+                             dashboards=not args.no_dashboard))
+        elif action == "slack-test":
+            failed = False
+            for product in registry.select(args.slugs, args.all):
+                ok, detail = asyncio.run(P.slack_test(registry, product))
+                print(f"  {product.slug}: {detail}")
+                failed = failed or not ok
+            if failed:
+                sys.exit(1)
+    except P.ProductsError as e:
+        print(f"\n  {e}\n")
+        sys.exit(2)
+
+
 def main():
     from sellbird.textio import utf8_stdio
     utf8_stdio()
@@ -1569,6 +1635,30 @@ def main():
 
     sub = subparsers.add_parser("recommended", help="The service Sellbird recommends for each job, with its link")
     sub.set_defaults(func=cmd_recommended)
+
+    sub = subparsers.add_parser(
+        "products", help="Several products from one install: add, list, exec, start, slack-test")
+    psub = sub.add_subparsers(dest="products_action", required=True)
+    p = psub.add_parser("list", help="Every product, its home and where its drafts go")
+    p = psub.add_parser("add", help="Register a product and create its home")
+    p.add_argument("slug", help="Short id: lowercase letters, digits, dashes")
+    p.add_argument("--name", help="Product name as prospects see it")
+    p.add_argument("--website", help="The product's site (what `train` reads)")
+    p.add_argument("--group", help="Slack group its drafts go to (e.g. work, personal); blank = email")
+    p.add_argument("--port", type=int, help="Dashboard port (default: next free from 5561)")
+    p = psub.add_parser("exec", help="Run a sellbird command in products' homes: exec SLUG -- status")
+    p.add_argument("slugs", nargs="*", help="Products to run it in")
+    p.add_argument("--all", action="store_true", help="Every product")
+    p.add_argument("rest", nargs=argparse.REMAINDER, help="-- then the sellbird command")
+    p.epilog = "Example: sellbird products exec acme -- train https://acme.example"
+    p = psub.add_parser("start", help="Run products' heartbeats and dashboards (all when none named)")
+    p.add_argument("slugs", nargs="*")
+    p.add_argument("--all", action="store_true")
+    p.add_argument("--no-dashboard", action="store_true", help="Heartbeats only")
+    p = psub.add_parser("slack-test", help="Post one test message to each product's Slack channel")
+    p.add_argument("slugs", nargs="*")
+    p.add_argument("--all", action="store_true")
+    sub.set_defaults(func=cmd_products)
 
     sub = subparsers.add_parser("suppressions", help="Addresses and domains Sellbird never emails")
     sub.add_argument("suppression_action", nargs="?", default="list", choices=["list", "add", "remove"])

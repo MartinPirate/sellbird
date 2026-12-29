@@ -24,7 +24,9 @@ from typing import Protocol
 
 logger = logging.getLogger("sellbird.mail")
 
-NATIVE_PROVIDERS = ("gmail", "smtp", "microsoft")
+# "slack" goes through the same outbox, gate and caps as a mailbox; its last
+# step posts the email to a channel instead of sending it.
+NATIVE_PROVIDERS = ("gmail", "smtp", "microsoft", "slack")
 
 
 @dataclass
@@ -233,4 +235,7 @@ def get_mail_provider(config, env) -> MailProvider | None:
     if provider == "microsoft":
         from sellbird.integrations.microsoft import MicrosoftProvider
         return MicrosoftProvider(config, env)
+    if provider == "slack":
+        from sellbird.integrations.slack_delivery import SlackProvider
+        return SlackProvider(config, env)
     return None

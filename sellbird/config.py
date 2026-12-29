@@ -258,7 +258,8 @@ class EmailChannelConfig(BaseModel):
     enabled: bool = True
     # "instantly" (legacy), "gmail" (Gmail/Workspace via API — recommended),
     # "microsoft" (Microsoft 365 / Outlook via Graph), or "smtp" (any
-    # SMTP+IMAP mailbox: AgentMail, Fastmail, ...)
+    # SMTP+IMAP mailbox: AgentMail, Fastmail, ...), or "slack" (post each
+    # approved email to a Slack channel for a person to send; emails nobody)
     provider: str = "instantly"
     max_daily_sends: int = 50
     # Each extra sending inbox's daily cold-email cap (sellbird inboxes),
@@ -954,6 +955,9 @@ class EnvConfig(BaseModel):
     m365_tenant_id: str = ""
     # Optional: only used when compliance.precleared.enabled is true.
     precleared_api_key: str = ""
+    # Slack delivery (channels.email.provider: slack): the channel's
+    # incoming-webhook address. A secret: never logged.
+    slack_webhook_url: str = ""
 
 
 def _format_validation_error(e: ValidationError) -> str:
@@ -1097,6 +1101,7 @@ def load_env() -> EnvConfig:
         m365_client_id=os.getenv("M365_CLIENT_ID", "").strip(),
         m365_tenant_id=os.getenv("M365_TENANT_ID", "").strip(),
         precleared_api_key=os.getenv("PRECLEARED_API_KEY", "").strip(),
+        slack_webhook_url=os.getenv("SLACK_WEBHOOK_URL", "").strip(),
     )
     return env
 

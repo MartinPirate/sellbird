@@ -58,3 +58,7 @@ sellbird.yaml.*
 harvey.local.yaml
 harvey.local.yaml.*
 harvey.yaml.*
+
+# Several products (sellbird products): real product details and Slack webhooks
+products.yaml
+products/

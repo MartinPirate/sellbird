@@ -210,6 +210,22 @@ def _set_slack_provider(config_path: Path) -> None:
                            encoding="utf-8")
 
 
+HOME_ENV_NOTE = (
+    "# This product's own keys, if any. The Slack webhook and the shared\n"
+    "# settings (products/slack.env, products/shared.env) are passed in by\n"
+    "# 'sellbird products start' and 'exec', so they don't belong here.\n"
+)
+
+
+def ensure_home_env(home: Path) -> None:
+    """Give a product home its own .env. Sellbird treats a home without one
+    as never set up and refuses to run unattended."""
+    env_file = home / ".env"
+    if not env_file.exists():
+        env_file.write_text(HOME_ENV_NOTE)
+        env_file.chmod(0o600)
+
+
 def add_product(registry: Registry, slug: str, name: str, website: str = "",
                 group: str = "", port: int = 0) -> Product:
     """Register a product and create its home from the shipped defaults."""
@@ -227,6 +243,7 @@ def add_product(registry: Registry, slug: str, name: str, website: str = "",
     home = product.home_path(registry.dir)
     from sellbird import home as home_seed
     home_seed.seed_home(home, home_seed.bundled_defaults())
+    ensure_home_env(home)
     if group:
         _set_slack_provider(home / "sellbird.yaml")
     registry.products.append(product)

@@ -34,6 +34,13 @@ def test_add_creates_home_slack_config_and_saves(registry, tmp_path):
     again = P.load_registry(tmp_path / "products.yaml")
     assert [p.slug for p in again.products] == ["acme"]
     assert again.groups == {"work": "SLACK_WEBHOOK_WORK"}
+    # A home without .env counts as never set up, so it gets one (private,
+    # holding no secrets of its own), and an existing one is left alone.
+    env_file = home / ".env"
+    assert env_file.is_file() and (env_file.stat().st_mode & 0o777) == 0o600
+    env_file.write_text("KEEP=1\n")
+    P.ensure_home_env(home)
+    assert env_file.read_text() == "KEEP=1\n"
 
 
 def test_ports_are_unique_and_duplicates_refused(registry):

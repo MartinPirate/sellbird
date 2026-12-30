@@ -9,6 +9,12 @@ minor versions can still change behaviour.
 
 ### Added
 
+- **Send a reviewed list of prospects to your approvals page.** `sellbird
+  products send-prospects list.json --group work` posts a list you have read
+  through to a page where your team approves or skips each company. Products
+  outside the group are refused, and nothing is emailed. `--check` only checks
+  the list.
+
 - **OpenStreetMap finds restaurants and cafes.** The free source had no
   food-and-drink categories, so an ICP of restaurants or cafes stopped with
   "OpenStreetMap has no category". `restaurant`, `cafe` and `coffee` now map

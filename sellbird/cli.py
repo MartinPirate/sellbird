@@ -1389,6 +1389,15 @@ def cmd_products(args):
                       f"{registry.slack_env_path} as {var}=https://hooks.slack.com/...")
             if product.website:
                 print(f"  Next: sellbird products exec {product.slug} -- train {product.website}\n")
+        elif action == "send-prospects":
+            from sellbird import prospect_review as R
+            picks = R.load_picks(args.file, registry, args.group)
+            if args.check:
+                print(f"\n  {len(picks)} prospects are ready to send. Nothing was sent.\n")
+                return
+            totals = R.send_picks(picks, *R.load_target(registry))
+            print(f"\n  Sent {totals['received']}: {totals['written']} added or updated, "
+                  f"{totals['unchanged']} already decided on the page.\n")
         elif action == "exec":
             # argparse hands words after "--" to the slugs list, so split
             # on the first "--" in the real command line ourselves.
@@ -1716,6 +1725,11 @@ def main():
     p.add_argument("--all", action="store_true")
     p = psub.add_parser("hub", help="Serve the one-page hub only (its products' dashboards must run)")
     p.add_argument("--url", action="store_true", help="Print the hub's unlock link and exit")
+    p = psub.add_parser("send-prospects",
+                        help="Send a reviewed JSON list of prospects to your team's approvals page")
+    p.add_argument("file", help="The list (keep it under products/, which is gitignored)")
+    p.add_argument("--group", required=True, help="Only products in this group may be in the list")
+    p.add_argument("--check", action="store_true", help="Check the list and stop; send nothing")
     p = psub.add_parser("slack-test", help="Post one test message to each product's Slack channel")
     p.add_argument("slugs", nargs="*")
     p.add_argument("--all", action="store_true")

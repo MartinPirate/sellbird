@@ -271,3 +271,26 @@ async def test_a_fresh_claim_is_never_swept_whatever_the_timestamp_format(state)
         await db.commit()
     assert await state.fail_stale_sending_outbox() == 0
     assert (await state.get_outbox_item(item_id))["status"] == "sending"
+
+
+@pytest.mark.asyncio
+async def test_reject_records_the_reason_and_keeps_it_to_one_short_line(state):
+    pid = await seed_prospect(state, status="contacted")
+    pending = await state.add_outbox_item(
+        prospect_id=pid, to_email="jane@acme.com", subject="s", body="b",
+        send_at=_now_iso(), campaign_id="c1", step=2)
+    assert await state.reject_outbox_item(pending, "Wrong language:\n redrafted  " + "x" * 400) == 1
+    error = (await state.get_outbox_item(pending))["error"]
+    assert error.startswith("Wrong language: redrafted x")
+    assert "\n" not in error and len(error) == 300
+
+
+@pytest.mark.asyncio
+async def test_reject_without_a_reason_keeps_an_earlier_note(state):
+    pid = await seed_prospect(state, status="contacted")
+    pending = await state.add_outbox_item(
+        prospect_id=pid, to_email="jane@acme.com", subject="s", body="b",
+        send_at=_now_iso(), campaign_id="c1", step=2)
+    await state.update_outbox_item(pending, error="Bounced on an earlier step")
+    assert await state.reject_outbox_item(pending) == 1
+    assert (await state.get_outbox_item(pending))["error"] == "Bounced on an earlier step"

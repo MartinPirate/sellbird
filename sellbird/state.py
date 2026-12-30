@@ -714,6 +714,15 @@ _CONVERSATION_COLUMNS = frozenset({
 })
 
 
+MAX_REJECT_REASON = 300
+
+
+def clean_reject_reason(reason) -> str:
+    """One line, at most MAX_REJECT_REASON characters: it's shown as is."""
+    text = " ".join(str(reason or "").split())
+    return text[:MAX_REJECT_REASON]
+
+
 class StateManager:
     def __init__(self, db_path: str | None = None):
         if not db_path:
@@ -2187,17 +2196,21 @@ class StateManager:
             await db.commit()
             return len(rows)
 
-    async def reject_outbox_item(self, item_id: str) -> int:
-        """Reject an item still waiting to go out. Mail already on its way
-        or sent is never relabelled. Returns rows changed (0/1)."""
+    async def reject_outbox_item(self, item_id: str, reason: str = "") -> int:
+        """Reject an item still waiting to go out, recording why. Mail already
+        on its way or sent is never relabelled. Returns rows changed (0/1)."""
+        reason = clean_reject_reason(reason)
         async with self._connect() as db:
-            # A note that the check will try it again no longer applies.
+            # The reason shows in the dashboard's "Didn't send" list. Without
+            # one, a note that the check will try it again no longer applies.
             cursor = await db.execute(
                 "UPDATE outbox SET status = 'rejected', updated_at = ?, "
-                "error = CASE WHEN substr(COALESCE(error, ''), 1, ?) = ? "
+                "error = CASE WHEN ? != '' THEN ? "
+                "WHEN substr(COALESCE(error, ''), 1, ?) = ? "
                 "OR substr(COALESCE(error, ''), 1, ?) = ? THEN '' ELSE error END "
                 "WHERE id = ? AND status IN ('pending_review', 'approved')",
-                (_utcnow().isoformat(), len(RECHECK_PREFIX), RECHECK_PREFIX,
+                (_utcnow().isoformat(), reason, reason,
+                 len(RECHECK_PREFIX), RECHECK_PREFIX,
                  len(UNKNOWN_HOLD_PREFIX), UNKNOWN_HOLD_PREFIX, item_id),
             )
             await db.commit()

@@ -374,3 +374,29 @@ def test_mail_approved_while_marking_is_refused_and_the_marker_removed(client, e
     with sqlite3.connect(env["db"]) as db:
         assert db.execute("SELECT 1 FROM settings WHERE key = 'manual_send:p1'").fetchone() is None
     assert _status(env, "prospects", "p1") == "queued"
+
+
+def _error(env, oid):
+    with sqlite3.connect(env["db"]) as db:
+        return db.execute("SELECT error FROM outbox WHERE id = ?", (oid,)).fetchone()[0]
+
+
+def test_a_skipped_draft_shows_why_in_didnt_send(client, env):
+    _prospect(env, "p1", "a@acme.test")
+    _outbox(env, "o1", "p1", "pending_review")
+    _outbox(env, "o2", "p1", "pending_review", step=2)
+    assert client.post("/api/outbox/o1/reject").json()["success"]
+    assert client.post("/api/outbox/o2/reject", json={"reason": "Not a fit"}).json()["success"]
+    assert _error(env, "o1") == "Skipped in the dashboard"
+    assert _error(env, "o2") == "Not a fit"
+    failed = {i["id"]: i["error"] for i in client.get("/api/outbox").json()["failed"]}
+    assert failed == {"o1": "Skipped in the dashboard", "o2": "Not a fit"}
+
+
+def test_a_reason_that_is_not_json_is_refused(client, env):
+    _prospect(env, "p1", "a@acme.test")
+    _outbox(env, "o1", "p1", "pending_review")
+    r = client.post("/api/outbox/o1/reject", content=b"{nope",
+                    headers={"Content-Type": "application/json"})
+    assert r.status_code == 400
+    assert _status(env, "outbox", "o1") == "pending_review"

@@ -1617,7 +1617,7 @@ async def dismiss_lead(lead_id: str):
     if lead is None:
         return _refuse("There is no such lead.", 404)
     if lead["outbox_id"]:
-        await state.reject_outbox_item(lead["outbox_id"])
+        await state.reject_outbox_item(lead["outbox_id"], "Lead set aside in the dashboard")
     await state.update_lead(lead_id, status="dismissed")
     await state.log_action("lead_dismissed", "user", {"lead_id": lead_id})
     return {"success": True}
@@ -3141,11 +3141,19 @@ async def mark_prospect_sent(prospect_id: str, request: Request):
 
 
 @app.post("/api/outbox/{item_id}/reject")
-async def outbox_reject(item_id: str):
+async def outbox_reject(item_id: str, request: Request):
     try:
+        reason = ""
+        if (request.headers.get("content-type") or "").startswith("application/json"):
+            try:
+                body = await request.json()
+            except ValueError:
+                return _refuse("The reason must be sent as JSON: {\"reason\": \"...\"}.", 400)
+            if isinstance(body, dict):
+                reason = body.get("reason") or ""
         state = _state()
         await state.init_db()
-        if not await state.reject_outbox_item(item_id):
+        if not await state.reject_outbox_item(item_id, reason or "Skipped in the dashboard"):
             return _refuse("That email is already sending or sent, so it can't be rejected.")
         return {"success": True}
     except Exception as e:

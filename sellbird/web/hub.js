@@ -24,6 +24,31 @@
     return ALL;
   }
 
+  // Remember the hub token in this browser, so a new tab or a bookmark opens
+  // unlocked, like an app that runs all the time. A product dashboard keeps
+  // its token per tab (auth.js); the hub only answers on this machine, and a
+  // refused token is forgotten here as well as in the tab.
+  const REMEMBER_KEY = 'sellbird-hub-token';
+  try {
+    const tabToken = authToken();
+    if (tabToken) localStorage.setItem(REMEMBER_KEY, tabToken);
+    else {
+      const remembered = localStorage.getItem(REMEMBER_KEY);
+      if (remembered) setAuthToken(remembered);
+    }
+  } catch { /* private mode: this tab only */ }
+  const baseSet = setAuthToken;
+  setAuthToken = function (token) {
+    const ok = baseSet(token);
+    if (ok) { try { localStorage.setItem(REMEMBER_KEY, token); } catch { /* private mode */ } }
+    return ok;
+  };
+  const baseClear = clearAuthToken;
+  clearAuthToken = function () {
+    baseClear();
+    try { localStorage.removeItem(REMEMBER_KEY); } catch { /* private mode */ }
+  };
+
   const project = chosenProject();
   try { localStorage.setItem(PROJECT_KEY, project); } catch { /* private mode */ }
 
@@ -218,7 +243,7 @@
     // The lock screen: how to unlock the hub, not a single product's dashboard.
     const howto = document.getElementById('lock-howto');
     if (howto) {
-      howto.innerHTML = 'Each browser tab unlocks once. In the Sellbird folder, run ' +
+      howto.innerHTML = 'This browser unlocks once. In the Sellbird folder, run ' +
         '<code>sellbird products hub --url</code> and open the link it prints, or paste the ' +
         'token from <code>products/hub-token</code>:';
     }

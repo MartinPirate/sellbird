@@ -211,7 +211,7 @@ def cmd_dashboard(args):
             # The unlock link for an already-running dashboard.
             print(dashboard_url(host=args.host, port=args.port))
             return
-        start_dashboard(host=args.host, port=args.port)
+        start_dashboard(host=args.host, port=args.port, quiet=getattr(args, "quiet", False))
     except (DashboardSetupError, TokenError) as e:
         print(f"\n  Dashboard not started: {e}\n")
         sys.exit(2)
@@ -1409,6 +1409,15 @@ def cmd_products(args):
         elif action == "start":
             sys.exit(P.start(registry, registry.select(args.slugs, args.all or not args.slugs),
                              dashboards=not args.no_dashboard))
+        elif action == "dashboard":
+            sys.exit(P.start(registry, registry.select(args.slugs, args.all or not args.slugs),
+                             heartbeats=False))
+        elif action == "hub":
+            from sellbird import hub
+            if args.url:
+                print(hub.hub_url(registry))
+                return
+            hub.serve(registry)
         elif action == "slack-test":
             failed = False
             for product in registry.select(args.slugs, args.all):
@@ -1475,6 +1484,8 @@ def main():
     sub.add_argument("--port", type=int, default=5555, help="Port (default: 5555)")
     sub.add_argument("--url", action="store_true",
                      help="Print the unlock link (with its token) and exit")
+    sub.add_argument("--quiet", action="store_true",
+                     help="Don't print the unlock link (the products hub opens this one)")
     sub.set_defaults(func=cmd_dashboard)
 
     # sellbird status
@@ -1699,6 +1710,12 @@ def main():
     p.add_argument("slugs", nargs="*")
     p.add_argument("--all", action="store_true")
     p.add_argument("--no-dashboard", action="store_true", help="Heartbeats only")
+    p = psub.add_parser("dashboard",
+                        help="Open every product on one page (the hub), without heartbeats")
+    p.add_argument("slugs", nargs="*")
+    p.add_argument("--all", action="store_true")
+    p = psub.add_parser("hub", help="Serve the one-page hub only (its products' dashboards must run)")
+    p.add_argument("--url", action="store_true", help="Print the hub's unlock link and exit")
     p = psub.add_parser("slack-test", help="Post one test message to each product's Slack channel")
     p.add_argument("slugs", nargs="*")
     p.add_argument("--all", action="store_true")

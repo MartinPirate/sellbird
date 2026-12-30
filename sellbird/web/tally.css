@@ -1,0 +1,92 @@
+/* ══════════════════════════════════════════════════════════════
+   Tally theme: the palette and type of our Tally app (dark plum,
+   ember accent, Bricolage Grotesque + JetBrains Mono), laid over
+   app.css by re-tokenising only. Loaded after app.css.
+
+   Tally is dark only, so these tokens win over every light/dark/auto
+   choice: `:root:root:root` outranks app.css's `:root[data-theme]`
+   and `:root:not([data-theme='light'])` blocks.
+
+   Where Tally's own token is too faint for small text on these
+   surfaces (its --faint, #5c5563, is about 2.4:1), the secondary
+   text steps up to Tally's --dim (#8f8698, about 5:1) instead.
+   ══════════════════════════════════════════════════════════════ */
+
+@font-face {
+  font-family: 'Bricolage Grotesque'; font-style: normal; font-weight: 200 800;
+  font-display: swap; src: url('/static/fonts/bricolage-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
+                 U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+                 U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Bricolage Grotesque'; font-style: normal; font-weight: 200 800;
+  font-display: swap; src: url('/static/fonts/bricolage-latin-ext.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304,
+                 U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB,
+                 U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'JetBrains Mono'; font-style: normal; font-weight: 100 800;
+  font-display: swap; src: url('/static/fonts/jetbrains-mono-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
+                 U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+                 U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'JetBrains Mono'; font-style: normal; font-weight: 100 800;
+  font-display: swap; src: url('/static/fonts/jetbrains-mono-latin-ext.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304,
+                 U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB,
+                 U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+:root:root:root {
+  /* Tally's own names, for anything written against them. */
+  --tally-bg: #121014; --tally-surface: #1b181d; --tally-surface-2: #211d24;
+  --tally-line: #2c2631; --tally-text: #ede7e0; --tally-dim: #8f8698; --tally-faint: #5c5563;
+  --ember: #f08c3c; --ember-deep: #c9571f; --coal-red: #c24e3a; --ash-blue: #7fa3b8;
+  --lit-glow: 0 0 10px rgba(240, 140, 60, 0.55), 0 0 26px rgba(201, 87, 31, 0.25);
+
+  --sans: 'Bricolage Grotesque', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+
+  --surface: #1b181d; --subtle: #211d24; --hover: #241f28; --chip: #211d24;
+  --line: #2c2631; --line2: #3a3340; --field-edge: #6a6271;
+  --fg: #ede7e0; --fg2: #aaa1b0; --fg3: #8f8698;
+  --accent: #f08c3c; --accent-h: #f5a463; --on: #1a0d04; --soft: #2e1f17;
+  --accent-line: #5a3418; --chart-muted: #4a3326;
+  --good: #8fcf9f; --good-bg: #16251b; --good-line: #2a4a33; --good-solid: #4fae6e;
+  --wait: #f0be6a; --wait-bg: #2b2112; --wait-line: #4d3a17; --wait-solid: #e0a43a;
+  --bad: #e8a294; --bad-bg: #2a1715; --bad-line: #5a2a22; --bad-solid: #c24e3a;
+  --active: #f08c3c; --active-bg: #2e1f17; --active-line: #5a3418;
+  --note: #aaa1b0; --note-bg: #211d24; --note-line: #2c2631;
+  --track: #2c2631; --canvas: #121014; --paper: #121014;
+  --c1: #f08c3c; --c2: #7fa3b8; --c3: #c98a54; --c4: #c7a0d8;
+  --s1: #f08c3c; --s2: #7fa3b8; --s3: #8fcf9f; --s4: #f0be6a; --s7: #c7a0d8;
+  --shadow-xs: 0 1px 2px rgb(0 0 0 / .4);
+  --dock-shadow: 0 0 0 1px #2c2631, 0 10px 28px rgb(0 0 0 / .55);
+  --shadow-pop: 0 0 0 1px #2c2631, 0 12px 32px rgb(0 0 0 / .6);
+  --r-lg: 14px;
+  color-scheme: dark;
+}
+
+body, .frame {
+  background-color: var(--tally-bg);
+  background-image: radial-gradient(1100px 500px at 50% -220px, rgba(201, 87, 31, 0.09), transparent 70%);
+  background-attachment: fixed;
+}
+::selection { background: rgba(240, 140, 60, 0.35); color: var(--tally-text); }
+
+/* Ember where Tally glows: the active place, the main button, focus. */
+.navitem.on { background: var(--soft); color: var(--ember); box-shadow: inset 0 0 0 1px var(--accent-line); }
+.btn-primary { background: var(--ember); color: var(--on); }
+@media (hover: hover) {
+  .btn-primary:hover { background: var(--accent-h); box-shadow: var(--lit-glow); }
+}
+:focus-visible { outline-color: var(--ember); }
+.card { border-color: var(--tally-line); box-shadow: none; }
+.nav-count { background: var(--ember); color: var(--on); }
+
+/* Tally is dark only: the light / dark / auto switch has nothing to switch. */
+.theme-switch { display: none; }

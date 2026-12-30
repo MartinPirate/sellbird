@@ -1,0 +1,97 @@
+/* The products hub: the project picker and the All projects overview.
+   Loaded by hub.js on the hub page only; uses app.css / tally.css tokens. */
+
+/* ── Picker ── */
+.hub-picker { position: relative; flex: none; }
+.hub-picker-btn {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 10px 0 12px;
+  border: 1px solid var(--line2); border-radius: var(--r-md); background: var(--subtle);
+  color: var(--fg); font: 600 var(--fs-ui)/1 var(--sans); cursor: pointer;
+  transition: border-color 160ms var(--ease-out), box-shadow 160ms var(--ease-out);
+}
+.hub-picker-kicker {
+  font: 600 10.5px/1 var(--mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--fg3);
+}
+.hub-picker-name { color: var(--ember, var(--accent)); max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hub-chev { width: 16px; height: 16px; fill: none; stroke: var(--fg2); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+            transition: transform 160ms var(--ease-out); }
+.hub-picker-btn[aria-expanded="true"] .hub-chev { transform: rotate(180deg); }
+@media (hover: hover) { .hub-picker-btn:hover { border-color: var(--accent-line); } }
+.hub-picker-btn[aria-expanded="true"] { border-color: var(--accent); box-shadow: 0 0 0 3px var(--soft); }
+
+.hub-menu {
+  position: absolute; z-index: 40; top: calc(100% + 6px); left: 0; min-width: 260px;
+  list-style: none; padding: 6px; border-radius: var(--r-md);
+  background: var(--surface); box-shadow: var(--shadow-pop);
+  animation: hub-pop 140ms var(--ease-out);
+}
+@keyframes hub-pop { from { opacity: 0; transform: translateY(-4px); } }
+.hub-menu [role="option"] {
+  display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 10px;
+  border-radius: 9px; color: var(--fg); font-size: var(--fs-ui); cursor: pointer; outline: none;
+}
+.hub-menu [role="option"]:hover, .hub-menu [role="option"]:focus { background: var(--hover); }
+.hub-menu [role="option"][aria-selected="true"] { color: var(--ember, var(--accent)); background: var(--soft); }
+.hub-menu [role="option"]:first-child { border-bottom: 1px solid var(--line); border-radius: 9px 9px 0 0; margin-bottom: 4px; }
+.hub-opt-name { flex: 1; }
+.hub-count {
+  min-width: 22px; height: 20px; padding: 0 7px; display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 99px; background: var(--ember, var(--accent)); color: var(--on);
+  font: 650 11.5px/1 var(--mono);
+}
+
+/* ── All projects: only the overview shows ── */
+.hub-all #inner > :not(#hub-overview),
+.hub-all .navlist, .hub-all #header-status, .hub-all #agent-chip { display: none !important; }
+#hub-overview { animation: hub-in 220ms var(--ease-out); }
+@keyframes hub-in { from { opacity: 0; transform: translateY(6px); } }
+.hub-one #hub-overview { display: none; }
+
+#hub-overview .stats { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+@media (max-width: 900px) { #hub-overview .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.stat.hub-hot { border-color: var(--accent-line); background: linear-gradient(160deg, var(--surface) 0%, var(--soft) 100%); }
+.stat.hub-hot b.v { color: var(--ember, var(--accent)); }
+
+.hub-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; }
+.hub-card {
+  position: relative; overflow: hidden; display: flex; flex-direction: column; gap: 16px;
+  padding: 20px; border: 1px solid var(--line); border-radius: var(--r-lg);
+  background: linear-gradient(160deg, var(--surface) 0%, var(--subtle) 100%);
+  transition: border-color 180ms var(--ease-out), transform 180ms var(--ease-out);
+}
+.hub-card::before {
+  content: ''; position: absolute; inset: 0 0 auto 0; height: 3px; opacity: 0;
+  background: linear-gradient(90deg, var(--ember-deep, var(--accent)), var(--ember, var(--accent)), var(--ember-deep, var(--accent)));
+  transition: opacity 180ms var(--ease-out);
+}
+@media (hover: hover) {
+  .hub-card:hover { border-color: var(--accent-line); transform: translateY(-2px); }
+  .hub-card:hover::before { opacity: 1; }
+}
+.hub-card header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.hub-card h2 { font-size: var(--fs-h3); font-weight: 700; letter-spacing: -0.01em; }
+.hub-site { font: 12px/1.4 var(--mono); color: var(--fg3); margin-top: 2px; }
+.hub-figs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.hub-fig { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.hub-fig b { font: 600 22px/1.1 var(--mono); color: var(--fg); }
+.hub-fig span { font-size: 12px; color: var(--fg3); }
+.hub-fig.hot b { color: var(--ember, var(--accent)); text-shadow: 0 0 18px rgba(240, 140, 60, 0.35); }
+.hub-card footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: auto;
+                   padding-top: 14px; border-top: 1px solid var(--line); }
+.hub-delivery { font: 11px/1 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--fg3); }
+
+/* ── One project whose engine is down ── */
+.hub-banner {
+  margin-bottom: 16px; padding: 13px 16px; border-radius: 10px; font-size: var(--fs-ui);
+  border: 1px solid var(--bad-line); background: var(--bad-bg); color: var(--bad);
+}
+.hub-banner code { font-family: var(--mono); color: var(--fg); }
+
+@media (max-width: 640px) {
+  .hub-picker-kicker { display: none; }
+  .hub-figs { grid-template-columns: repeat(2, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #hub-overview, .hub-menu { animation: none; }
+  .hub-card, .hub-card::before { transition: none; }
+}

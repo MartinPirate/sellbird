@@ -4649,43 +4649,18 @@ async def get_runs_api():
         return {"error": str(e)}
 
 
-WEB_DIR = (Path(__file__).resolve().parent / "web")
-
-
-TEXT_TYPES = {".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml"}
-BINARY_TYPES = {".woff2": "font/woff2", ".woff": "font/woff", ".png": "image/png"}
+from sellbird.web_assets import WEB_DIR, index_html, static_response  # noqa: E402
 
 
 @app.get("/static/{path:path}")
 async def static_file(path: str):
-    """Serve the dashboard's own assets from disk.
-
-    Read per-request rather than cached at import: editing app.css and hitting
-    reload is the whole point of having them as real files. Fonts are vendored
-    rather than fetched from a CDN — this is a local tool and it should work
-    with the network off.
-    """
-    target = (WEB_DIR / path).resolve()
-    root = WEB_DIR.resolve()
-    if not target.is_file() or not target.is_relative_to(root):
-        return PlainTextResponse("not found", status_code=404)
-
-    if target.suffix in BINARY_TYPES:
-        return Response(
-            target.read_bytes(),
-            media_type=BINARY_TYPES[target.suffix],
-            headers={"Cache-Control": "public, max-age=604800"},
-        )
-    return PlainTextResponse(
-        target.read_text(encoding="utf-8"),
-        media_type=TEXT_TYPES.get(target.suffix, "text/plain"),
-        headers={"Cache-Control": "no-store"},
-    )
+    """Serve the dashboard's own assets from disk (see web_assets)."""
+    return static_response(path, WEB_DIR)
 
 
 @app.get("/", response_class=HTMLResponse)
 async def dashboard():
-    return (WEB_DIR / "index.html").read_text(encoding="utf-8")
+    return index_html(web_dir=WEB_DIR)
 
 
 class DashboardSetupError(Exception):
@@ -4763,8 +4738,9 @@ def build_app(*, guard: Middleware | None = None, routers: Sequence[APIRouter] =
     return new
 
 
-def start_dashboard(host: str = "127.0.0.1", port: int = 5555):
-    """Start the dashboard server (loopback only, token required)."""
+def start_dashboard(host: str = "127.0.0.1", port: int = 5555, quiet: bool = False):
+    """Start the dashboard server (loopback only, token required). ``quiet``
+    leaves out the unlock link: the products hub is what gets opened."""
     import uvicorn
 
     try:
@@ -4773,10 +4749,11 @@ def start_dashboard(host: str = "127.0.0.1", port: int = 5555):
     except (DashboardSetupError, auth.TokenError) as e:
         raise DashboardSetupError(str(e)) from e
 
-    print(f"\n  Sellbird Dashboard running. Open this link to unlock it:\n\n    {url}\n")
-    print(f"  The token is stored in {token_store.path} (owner-only). Keep the link")
-    print("  private; anyone with it can use the dashboard. Press Ctrl+C to stop.\n")
-    if os.name == "nt":
+    if not quiet:
+        print(f"\n  Sellbird Dashboard running. Open this link to unlock it:\n\n    {url}\n")
+        print(f"  The token is stored in {token_store.path} (owner-only). Keep the link")
+        print("  private; anyone with it can use the dashboard. Press Ctrl+C to stop.\n")
+    if os.name == "nt" and not quiet:
         print("  Windows: the token file is protected by your folder's permissions,")
         print("  not POSIX file modes.\n")
     from sellbird import dashboard_instance

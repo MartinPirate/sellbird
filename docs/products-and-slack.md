@@ -36,9 +36,27 @@ sellbird products add side --name "Side Project" --website https://side.example 
 sellbird products list
 sellbird products exec acme -- train https://acme.example
 sellbird products exec --all -- status
-sellbird products start              # every heartbeat + dashboard (ports from 5561)
+sellbird products start              # every heartbeat, plus the one dashboard on port 5555
+sellbird products start acme         # just one product's heartbeat
+sellbird products dashboard          # the one dashboard, no heartbeats
+sellbird products hub --url          # print the dashboard's unlock link again
 sellbird products slack-test --all   # one test message per product's channel
 ```
+
+### One dashboard for every product
+
+`products start` and `products dashboard` open one page, the hub, at
+`http://127.0.0.1:5555` (set `hub_port:` in `products.yaml` to move it). Its
+header has a project picker. **All projects** shows every product's drafts
+waiting, prospects, companies and sent mail, and whether its heartbeat is
+running; pick a project to get that product's full dashboard.
+
+Each product's own dashboard still runs, quietly, on its port (from 5561): a
+product decides its home once per process, so the hub forwards the page's
+calls for the chosen project to that product's dashboard on loopback. The hub
+has its own token (`products/hub-token`) and adds each product's token itself,
+so only the hub's token ever reaches the browser. A browser tab unlocks once;
+a new tab needs the link again (`sellbird products hub --url`).
 
 A product with `--group` delivers to Slack. Each group's webhook goes in
 `products/slack.env`, next to the registry:

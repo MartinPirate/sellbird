@@ -43,6 +43,10 @@ SHARED_ENV_FILE = "shared.env"
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 GROUP_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,29}$")
 FIRST_PORT = 5561
+# The one port you open: the products hub (sellbird.hub). Each product's own
+# dashboard still runs, on its port above, as the engine the hub talks to.
+HUB_PORT = 5555
+HUB_TOKEN_FILE = "hub-token"
 # Ports a product dashboard may use; the dashboard itself binds loopback only.
 PORT_RANGE = range(1024, 65536)
 
@@ -69,6 +73,7 @@ class Registry:
     path: Path
     groups: dict[str, str] = field(default_factory=dict)   # group -> webhook env var
     products: list[Product] = field(default_factory=list)
+    hub_port: int = HUB_PORT
 
     @property
     def dir(self) -> Path:
@@ -81,6 +86,10 @@ class Registry:
     @property
     def shared_env_path(self) -> Path:
         return self.dir / HOMES_DIR / SHARED_ENV_FILE
+
+    @property
+    def hub_token_path(self) -> Path:
+        return self.dir / HOMES_DIR / HUB_TOKEN_FILE
 
     def get(self, slug: str) -> Product:
         for product in self.products:
@@ -170,11 +179,15 @@ def load_registry(path: Path | None = None) -> Registry:
     ports = [p.port for p in products if p.port]
     if len(ports) != len(set(ports)):
         raise ProductsError(f"Two products share a dashboard port in {path.name}.")
-    return Registry(path=path, groups=groups, products=products)
+    hub_port = _validate_port(int(raw.get("hub_port") or HUB_PORT))
+    if hub_port in ports:
+        raise ProductsError(f"The hub port {hub_port} is also a product's port in {path.name}.")
+    return Registry(path=path, groups=groups, products=products, hub_port=hub_port)
 
 
 def save_registry(registry: Registry) -> None:
     data = {
+        **({"hub_port": registry.hub_port} if registry.hub_port != HUB_PORT else {}),
         "groups": {g: {"webhook_env": env} for g, env in registry.groups.items()},
         "products": [
             {k: v for k, v in {
@@ -194,7 +207,7 @@ def save_registry(registry: Registry) -> None:
 
 
 def next_port(registry: Registry) -> int:
-    used = {p.port for p in registry.products if p.port}
+    used = {p.port for p in registry.products if p.port} | {registry.hub_port}
     port = FIRST_PORT
     while port in used:
         port += 1
@@ -222,7 +235,7 @@ def ensure_home_env(home: Path) -> None:
     as never set up and refuses to run unattended."""
     env_file = home / ".env"
     if not env_file.exists():
-        env_file.write_text(HOME_ENV_NOTE)
+        env_file.write_text(HOME_ENV_NOTE, encoding="utf-8")
         env_file.chmod(0o600)
 
 
@@ -301,26 +314,32 @@ def webhook_status(registry: Registry, product: Product) -> str:
 
 
 def start(registry: Registry, products: list[Product], dashboards: bool = True,
-          poll_seconds: float = 2.0) -> int:
-    """Run every product's heartbeat (and dashboard) until interrupted.
+          poll_seconds: float = 2.0, heartbeats: bool = True) -> int:
+    """Run products' heartbeats and the one dashboard until interrupted.
 
-    A process that exits is reported and not restarted: a crash loop would
-    hide the problem. Ctrl-C stops them all."""
+    With dashboards, each product's own dashboard runs quietly on its port as
+    the engine behind the hub, and the hub (sellbird.hub) is the one page you
+    open, on registry.hub_port. A process that exits is reported and not
+    restarted: a crash loop would hide the problem. Ctrl-C stops them all."""
     procs: list[tuple[str, subprocess.Popen]] = []
 
-    def launch(product: Product, args: list[str], label: str) -> None:
-        home = product.home_path(registry.dir)
-        proc = subprocess.Popen(sellbird_command(args), cwd=home,
-                                env=child_env(registry, product))
+    def launch(args: list[str], label: str, cwd: Path, env: dict[str, str]) -> None:
+        proc = subprocess.Popen(sellbird_command(args), cwd=cwd, env=env)
         procs.append((label, proc))
         print(f"  started {label} (pid {proc.pid})")
 
     try:
         for product in products:
-            launch(product, ["run"], f"{product.slug}: heartbeat")
+            home, env = product.home_path(registry.dir), child_env(registry, product)
+            if heartbeats:
+                launch(["run"], f"{product.slug}: heartbeat", home, env)
             if dashboards:
-                launch(product, ["dashboard", "--port", str(product.port)],
-                       f"{product.slug}: dashboard on http://127.0.0.1:{product.port}")
+                launch(["dashboard", "--port", str(product.port), "--quiet"],
+                       f"{product.slug}: engine for the hub", home, env)
+        if dashboards:
+            hub_env = dict(os.environ, **{REGISTRY_ENV: str(registry.path)})
+            launch(["products", "hub"], f"hub on http://127.0.0.1:{registry.hub_port}",
+                   registry.dir, hub_env)
         live = dict(procs)
         while live:
             time.sleep(poll_seconds)
